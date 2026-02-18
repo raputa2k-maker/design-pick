@@ -97,14 +97,25 @@ export default function Home() {
     setStep(2);
 
     try {
+      // 이미지 리사이즈 (Vercel 요청 크기 제한 4.5MB 대응)
+      const resizedImage = await resizeImageIfNeeded(imageBase64, 1600);
+
       const response = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          image: imageBase64,
+          image: resizedImage,
           apiKey: apiKey || undefined,
         }),
       });
+
+      // 응답이 JSON인지 확인 (Vercel 에러 시 HTML/텍스트 반환 가능)
+      const contentType = response.headers.get("content-type") || "";
+      if (!contentType.includes("application/json")) {
+        throw new Error(
+          "서버 요청에 실패했습니다. 이미지 크기가 너무 크거나 서버에 문제가 있습니다. 더 작은 이미지로 시도해주세요."
+        );
+      }
 
       const data: AnalyzeResponse = await response.json();
 
@@ -258,3 +269,39 @@ export default function Home() {
     </div>
   );
 }
+
+// 이미지 리사이즈 (Vercel 서버리스 요청 크기 제한 대응)
+const resizeImageIfNeeded = (
+  base64: string,
+  maxDimension: number
+): Promise<string> => {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      // 크기가 작으면 그대로 반환
+      if (img.width <= maxDimension && img.height <= maxDimension) {
+        // base64 문자열 크기 체크 (약 3MB 이하면 통과)
+        if (base64.length < 3 * 1024 * 1024) {
+          resolve(base64);
+          return;
+        }
+      }
+
+      const canvas = document.createElement("canvas");
+      const ratio = Math.min(maxDimension / img.width, maxDimension / img.height, 1);
+      canvas.width = Math.round(img.width * ratio);
+      canvas.height = Math.round(img.height * ratio);
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        resolve(base64);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      // JPEG 퀄리티 0.8로 압축
+      resolve(canvas.toDataURL("image/jpeg", 0.8));
+    };
+    img.onerror = () => resolve(base64);
+    img.src = base64;
+  });
+};
