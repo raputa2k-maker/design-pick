@@ -1,4 +1,4 @@
-import { DesignElement, ColorDetails, TextDetails, ExportFormat } from "./types";
+import { DesignElement, ColorDetails, TextDetails } from "./types";
 
 // 배지 색상 매핑
 const BADGE_COLORS: Record<string, string> = {
@@ -7,6 +7,31 @@ const BADGE_COLORS: Record<string, string> = {
   image: "#6c5ce7",
   icon: "#ff7675",
   layout: "#a29bfe",
+};
+
+// roundRect 폴리필 (구형 브라우저 대응)
+const drawRoundRect = (
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void => {
+  if (typeof ctx.roundRect === "function") {
+    ctx.roundRect(x, y, w, h, r);
+  } else {
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.arcTo(x + w, y, x + w, y + r, r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+    ctx.lineTo(x + r, y + h);
+    ctx.arcTo(x, y + h, x, y + h - r, r);
+    ctx.lineTo(x, y + r);
+    ctx.arcTo(x, y, x + r, y, r);
+    ctx.closePath();
+  }
 };
 
 // Canvas에 단일 요소 렌더링 (PNG용)
@@ -18,17 +43,16 @@ const renderElementToCanvas = (
   if (!ctx) return;
 
   const w = canvas.width;
-  const h = canvas.height;
 
   // 배경
   ctx.fillStyle = "#1a1a26";
-  ctx.fillRect(0, 0, w, h);
+  ctx.fillRect(0, 0, w, canvas.height);
 
   // 배지
   const badgeColor = BADGE_COLORS[element.type] || "#6c5ce7";
   ctx.fillStyle = badgeColor;
   ctx.beginPath();
-  ctx.roundRect(24, 24, 80, 28, 6);
+  drawRoundRect(ctx, 24, 24, 80, 28, 6);
   ctx.fill();
   ctx.fillStyle = "#000";
   ctx.font = "bold 13px Outfit, sans-serif";
@@ -53,10 +77,9 @@ const renderElementToCanvas = (
       const x = 24 + i * (swatchSize + 12);
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.roundRect(x, startY, swatchSize, swatchSize, 12);
+      drawRoundRect(ctx, x, startY, swatchSize, swatchSize, 12);
       ctx.fill();
 
-      // HEX 코드
       ctx.fillStyle = "#f0f0f5";
       ctx.font = "12px Outfit, monospace";
       ctx.fillText(color, x, startY + swatchSize + 18);
@@ -72,13 +95,12 @@ const renderElementToCanvas = (
     ctx.fillStyle = "#8888a0";
     ctx.font = "13px Outfit, sans-serif";
     ctx.fillText(
-      `${details.fontFamily} / ${details.fontSize} / ${details.fontWeight}`,
+      `${details.fontFamily || "—"} / ${details.fontSize || "—"} / ${details.fontWeight || "—"}`,
       24,
       startY + 64
     );
   } else {
-    // image, icon, layout — 설명 텍스트 표시
-    const desc = (element.details as { description?: string }).description || "";
+    const desc = (element.details as { description?: string })?.description || "";
     ctx.fillStyle = "#a29bfe";
     ctx.font = "16px 'Noto Sans KR', sans-serif";
     wrapText(ctx, desc, 24, 200, w - 48, 24);
@@ -94,6 +116,7 @@ const wrapText = (
   maxWidth: number,
   lineHeight: number
 ): void => {
+  if (!text) return;
   const chars = text.split("");
   let line = "";
   let curY = y;
@@ -145,9 +168,9 @@ export const exportElementAsSvg = (element: DesignElement): void => {
   } else if (element.type === "text") {
     const details = element.details as TextDetails;
     content += `<text x="24" y="216" fill="#f0f0f5" font-family="${escapeXml(details.fontFamily || "sans-serif")}" font-size="32" font-weight="${details.fontWeight || "400"}">${escapeXml(details.sampleText || "샘플 텍스트")}</text>`;
-    content += `<text x="24" y="248" fill="#8888a0" font-family="Outfit, sans-serif" font-size="13">${escapeXml(details.fontFamily)} / ${escapeXml(details.fontSize)} / ${escapeXml(details.fontWeight)}</text>`;
+    content += `<text x="24" y="248" fill="#8888a0" font-family="Outfit, sans-serif" font-size="13">${escapeXml(details.fontFamily || "—")} / ${escapeXml(details.fontSize || "—")} / ${escapeXml(details.fontWeight || "—")}</text>`;
   } else {
-    const desc = (element.details as { description?: string }).description || "";
+    const desc = (element.details as { description?: string })?.description || "";
     content += `<text x="24" y="200" fill="#a29bfe" font-family="Noto Sans KR, sans-serif" font-size="16">${escapeXml(desc)}</text>`;
   }
 
@@ -188,44 +211,39 @@ export const exportForCanva = async (elements: DesignElement[]): Promise<void> =
 
   // 요소 요약 카드
   let y = 130;
-  elements.forEach((el, idx) => {
+  elements.forEach((el) => {
     if (y > 1020) return;
 
     const badgeColor = BADGE_COLORS[el.type] || "#6c5ce7";
 
-    // 카드 배경
     ctx.fillStyle = "#1a1a26";
     ctx.beginPath();
-    ctx.roundRect(30, y, 1020, 80, 12);
+    drawRoundRect(ctx, 30, y, 1020, 80, 12);
     ctx.fill();
 
-    // 배지
     ctx.fillStyle = badgeColor;
     ctx.beginPath();
-    ctx.roundRect(46, y + 14, 64, 22, 4);
+    drawRoundRect(ctx, 46, y + 14, 64, 22, 4);
     ctx.fill();
     ctx.fillStyle = "#000";
     ctx.font = "bold 11px Outfit, sans-serif";
     ctx.fillText(el.type.toUpperCase(), 54, y + 30);
 
-    // 이름
     ctx.fillStyle = "#f0f0f5";
     ctx.font = "bold 18px 'Noto Sans KR', sans-serif";
     ctx.fillText(el.name, 122, y + 32);
 
-    // 설명 (1줄 제한)
     ctx.fillStyle = "#8888a0";
     ctx.font = "13px 'Noto Sans KR', sans-serif";
     const desc = el.description.length > 60 ? el.description.slice(0, 60) + "..." : el.description;
     ctx.fillText(desc, 46, y + 60);
 
-    // 색상 타입: 미니 스워치
     if (el.type === "color") {
       const colors = (el.details as ColorDetails).colors || [];
       colors.slice(0, 6).forEach((color, ci) => {
         ctx.fillStyle = color;
         ctx.beginPath();
-        ctx.roundRect(700 + ci * 40, y + 14, 30, 30, 6);
+        drawRoundRect(ctx, 700 + ci * 40, y + 14, 30, 30, 6);
         ctx.fill();
       });
     }
@@ -255,29 +273,40 @@ export const exportForCanva = async (elements: DesignElement[]): Promise<void> =
 // 일괄 PNG 내보내기
 export const exportAllAsPng = async (elements: DesignElement[]): Promise<void> => {
   for (const el of elements) {
-    await exportElementAsPng(el);
-    // 다운로드 간 간격
+    try {
+      await exportElementAsPng(el);
+    } catch {
+      // 개별 실패 시 다음 요소로 진행
+    }
     await new Promise((r) => setTimeout(r, 300));
   }
 };
 
 // 일괄 SVG 내보내기
-export const exportAllAsSvg = (elements: DesignElement[]): void => {
-  elements.forEach((el, i) => {
-    setTimeout(() => exportElementAsSvg(el), i * 300);
-  });
+export const exportAllAsSvg = async (elements: DesignElement[]): Promise<void> => {
+  for (const el of elements) {
+    try {
+      exportElementAsSvg(el);
+    } catch {
+      // 개별 실패 시 다음 요소로 진행
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
 };
 
 // 유틸: Blob 다운로드
 const downloadBlob = (blob: Blob, filename: string): void => {
   const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  try {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 };
 
 // 유틸: XML 이스케이프

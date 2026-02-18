@@ -3,13 +3,14 @@
 import { useState, useRef, useCallback } from "react";
 
 interface UploadZoneProps {
-  onImageReady: (base64: string, preview: string) => void;
+  onImageReady: (base64: string) => void;
+  onImageRemove: () => void;
 }
 
 const MAX_SIZE_MB = 20;
 const ACCEPTED_TYPES = ["image/png", "image/jpeg", "image/webp"];
 
-const UploadZone = ({ onImageReady }: UploadZoneProps) => {
+const UploadZone = ({ onImageReady, onImageRemove }: UploadZoneProps) => {
   const [isDragging, setIsDragging] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
@@ -36,8 +37,7 @@ const UploadZone = ({ onImageReady }: UploadZoneProps) => {
         const result = e.target?.result as string;
         setPreview(result);
         setFileName(file.name);
-        // base64 데이터 (data:image/... 접두사 포함)
-        onImageReady(result, result);
+        onImageReady(result);
       };
       reader.readAsDataURL(file);
     },
@@ -67,6 +67,7 @@ const UploadZone = ({ onImageReady }: UploadZoneProps) => {
     setFileName(null);
     setError(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
+    onImageRemove();
   };
 
   // 미리보기 상태

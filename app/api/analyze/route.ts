@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ANALYSIS_PROMPT, parseGeminiResponse } from "@/lib/gemini";
 
+// Vercel 서버리스 함수 최대 실행 시간 설정
+export const maxDuration = 60;
+
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
@@ -37,43 +40,79 @@ export async function POST(request: NextRequest) {
       base64Data = base64Match[2];
     }
 
-    // Gemini API 호출
+    // Gemini API 호출 (타임아웃 50초)
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 50000);
+
     const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
 
-    const geminiResponse = await fetch(geminiUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: ANALYSIS_PROMPT },
-              {
-                inlineData: {
-                  mimeType,
-                  data: base64Data,
+    let geminiResponse: Response;
+    try {
+      geminiResponse = await fetch(geminiUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: ANALYSIS_PROMPT },
+                {
+                  inlineData: {
+                    mimeType,
+                    data: base64Data,
+                  },
                 },
-              },
-            ],
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.2,
+            maxOutputTokens: 8192,
           },
-        ],
-        generationConfig: {
-          temperature: 0.2,
-          maxOutputTokens: 8192,
-        },
-      }),
-    });
+        }),
+        signal: controller.signal,
+      });
+    } catch (fetchError) {
+      if (fetchError instanceof DOMException && fetchError.name === "AbortError") {
+        return NextResponse.json(
+          { error: "AI 응답 시간이 초과되었습니다. 다시 시도해주세요." },
+          { status: 504 }
+        );
+      }
+      throw fetchError;
+    } finally {
+      clearTimeout(timeout);
+    }
 
     if (!geminiResponse.ok) {
-      const errorData = await geminiResponse.json().catch(() => ({}));
-      const errorMessage =
-        (errorData as { error?: { message?: string } })?.error?.message ||
-        "Gemini API 호출에 실패했습니다.";
+      // 에러 응답 텍스트를 안전하게 읽기
+      let errorMessage = "Gemini API 호출에 실패했습니다.";
+      try {
+        const errorText = await geminiResponse.text();
+        const errorData = JSON.parse(errorText);
+        errorMessage = errorData?.error?.message || errorMessage;
+      } catch {
+        // JSON 파싱 실패 시 기본 메시지 사용
+      }
 
       if (geminiResponse.status === 401 || geminiResponse.status === 403) {
         return NextResponse.json(
           { error: "API 키가 유효하지 않습니다. 올바른 키를 입력해주세요." },
           { status: 401 }
+        );
+      }
+
+      if (geminiResponse.status === 429) {
+        return NextResponse.json(
+          { error: "API 요청 한도를 초과했습니다. 잠시 후 다시 시도해주세요." },
+          { status: 429 }
+        );
+      }
+
+      if (geminiResponse.status === 503) {
+        return NextResponse.json(
+          { error: "AI 모델 서버가 일시적으로 과부하 상태입니다. 잠시 후 다시 시도해주세요." },
+          { status: 503 }
         );
       }
 

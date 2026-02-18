@@ -17,11 +17,13 @@ import ApiKeyModal from "@/components/ApiKeyModal";
 import Toast from "@/components/Toast";
 
 const API_KEY_STORAGE_KEY = "designpick_api_key";
+const API_TIMEOUT_MS = 120000; // 2분 타임아웃
 
 export default function Home() {
   // 위저드 상태
   const [step, setStep] = useState<WizardStep>(1);
   const [isLoading, setIsLoading] = useState(false);
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
 
   // 이미지 상태
   const [imageBase64, setImageBase64] = useState<string | null>(null);
@@ -47,6 +49,9 @@ export default function Home() {
     if (savedTheme) {
       setTheme(savedTheme);
       document.documentElement.setAttribute("data-theme", savedTheme);
+    } else if (window.matchMedia("(prefers-color-scheme: light)").matches) {
+      setTheme("light");
+      document.documentElement.setAttribute("data-theme", "light");
     }
   }, []);
 
@@ -87,6 +92,14 @@ export default function Home() {
   const handleImageReady = useCallback((base64: string) => {
     setImageBase64(base64);
     setHasImage(true);
+    setAnalyzeError(null);
+  }, []);
+
+  // 이미지 제거
+  const handleImageRemove = useCallback(() => {
+    setImageBase64(null);
+    setHasImage(false);
+    setAnalyzeError(null);
   }, []);
 
   // AI 분석 시작
@@ -94,7 +107,12 @@ export default function Home() {
     if (!imageBase64) return;
 
     setIsLoading(true);
+    setAnalyzeError(null);
     setStep(2);
+
+    // 타임아웃 컨트롤러
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
 
     try {
       // 이미지 리사이즈 (Vercel 요청 크기 제한 4.5MB 대응)
@@ -107,6 +125,7 @@ export default function Home() {
           image: resizedImage,
           apiKey: apiKey || undefined,
         }),
+        signal: controller.signal,
       });
 
       // 응답이 JSON인지 확인 (Vercel 에러 시 HTML/텍스트 반환 가능)
@@ -128,18 +147,20 @@ export default function Home() {
       }
 
       setElements(data.elements);
-      // 모두 선택된 상태로 시작
       setSelectedIds(new Set(data.elements.map((el) => el.id)));
       addToast("success", `${data.elements.length}개 디자인 요소를 발견했어요!`);
     } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "알 수 없는 오류가 발생했습니다.";
+      let message = "알 수 없는 오류가 발생했습니다.";
+      if (error instanceof DOMException && error.name === "AbortError") {
+        message = "분석 시간이 초과되었습니다. 더 작은 이미지로 다시 시도해주세요.";
+      } else if (error instanceof Error) {
+        message = error.message;
+      }
+      setAnalyzeError(message);
       addToast("error", message);
-      // 업로드 단계로 복귀
       setStep(1);
     } finally {
+      clearTimeout(timeout);
       setIsLoading(false);
     }
   }, [imageBase64, apiKey, addToast]);
@@ -176,12 +197,10 @@ export default function Home() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (step !== 2 || isLoading) return;
 
-      // Ctrl+A: 전체 선택
       if ((e.ctrlKey || e.metaKey) && e.key === "a") {
         e.preventDefault();
         handleSelectAll();
       }
-      // Escape: 전체 해제
       if (e.key === "Escape") {
         handleDeselectAll();
       }
@@ -218,7 +237,17 @@ export default function Home() {
               </p>
             </div>
 
-            <UploadZone onImageReady={handleImageReady} />
+            <UploadZone
+              onImageReady={handleImageReady}
+              onImageRemove={handleImageRemove}
+            />
+
+            {/* 에러 복구 메시지 */}
+            {analyzeError && hasImage && (
+              <div className="mx-auto mt-4 max-w-2xl rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-center text-sm text-danger font-noto">
+                {analyzeError}
+              </div>
+            )}
 
             {hasImage && (
               <div className="mt-8 flex justify-center">
@@ -226,7 +255,7 @@ export default function Home() {
                   onClick={handleAnalyze}
                   className="rounded-2xl bg-accent px-8 py-4 text-lg font-bold text-white shadow-lg shadow-accent/30 hover:bg-accent/90 hover:shadow-xl hover:shadow-accent/40 active:scale-[0.98] transition-all animate-pulse-glow font-noto"
                 >
-                  ✨ AI 디자인 분석 시작
+                  ✨ {analyzeError ? "다시 분석하기" : "AI 디자인 분석 시작"}
                 </button>
               </div>
             )}
@@ -257,7 +286,6 @@ export default function Home() {
         )}
       </main>
 
-      {/* 모달 & 토스트 */}
       <ApiKeyModal
         isOpen={apiModalOpen}
         currentKey={apiKey}
@@ -278,9 +306,7 @@ const resizeImageIfNeeded = (
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
-      // 크기가 작으면 그대로 반환
       if (img.width <= maxDimension && img.height <= maxDimension) {
-        // base64 문자열 크기 체크 (약 3MB 이하면 통과)
         if (base64.length < 3 * 1024 * 1024) {
           resolve(base64);
           return;
@@ -298,7 +324,6 @@ const resizeImageIfNeeded = (
         return;
       }
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      // JPEG 퀄리티 0.8로 압축
       resolve(canvas.toDataURL("image/jpeg", 0.8));
     };
     img.onerror = () => resolve(base64);

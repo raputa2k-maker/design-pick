@@ -52,7 +52,7 @@ const ExportPanel = ({ selectedElements, onBack, onToast }: ExportPanelProps) =>
           onToast("success", `${selectedElements.length}개 PNG 파일을 다운로드했어요!`);
           break;
         case "svg":
-          exportAllAsSvg(selectedElements);
+          await exportAllAsSvg(selectedElements);
           onToast("success", `${selectedElements.length}개 SVG 파일을 다운로드했어요!`);
           break;
       }
