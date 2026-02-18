@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const model = process.env.GEMINI_MODEL || "gemini-2.0-flash";
+    const model = process.env.GEMINI_MODEL || "gemini-3-flash-preview";
 
     // base64 데이터 추출 (data:image/... 접두사 제거)
     const base64Match = image.match(/^data:image\/(\w+);base64,(.+)$/);
